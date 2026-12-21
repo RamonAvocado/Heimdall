@@ -78,6 +78,7 @@ _BUNDLED = (
     "alpaca",
     "listings",
     "ccxt",
+    "ethereum",
 )
 
 

@@ -35,6 +35,29 @@ _USD = frozenset({"USD", "USDT", "USDC", "DAI", "FDUSD"})
 _QUOTES = ("USDT", "USD", "USDC")
 
 
+def usd_prices(
+    exchange: Any, coins: list[str], call: Any = lambda fn, *a: fn(*a)
+) -> dict[str, float]:
+    """Each coin's last price on `exchange`, against the first USD quote it lists.
+    Wallets (`heimdall.providers.ethereum`) share it, on a keyless exchange."""
+    markets = call(exchange.load_markets)
+    symbols: dict[str, str] = {}
+    for coin in coins:
+        for quote in _QUOTES:
+            if f"{coin}/{quote}" in markets:
+                symbols[coin] = f"{coin}/{quote}"
+                break
+    if not symbols:
+        return {}
+    tickers = call(exchange.fetch_tickers, list(symbols.values()))
+    out: dict[str, float] = {}
+    for coin, symbol in symbols.items():
+        last = (tickers.get(symbol) or {}).get("last")
+        if last:
+            out[coin] = float(last)
+    return out
+
+
 class _CcxtProvider(Provider):
     """A CCXT exchange: OHLCV bars for a market (`BTC/USDT`), and `account()`."""
 
@@ -145,23 +168,7 @@ class _CcxtProvider(Provider):
         return Account(cash=cash, equity=equity, currency="USD", paper=self.paper)
 
     def _prices(self, coins: list[str]) -> dict[str, float]:
-        """Each coin's last price against the first USD quote the exchange lists."""
-        markets = self._call(self._exchange.load_markets)
-        symbols: dict[str, str] = {}
-        for coin in coins:
-            for quote in _QUOTES:
-                if f"{coin}/{quote}" in markets:
-                    symbols[coin] = f"{coin}/{quote}"
-                    break
-        if not symbols:
-            return {}
-        tickers = self._call(self._exchange.fetch_tickers, list(symbols.values()))
-        out: dict[str, float] = {}
-        for coin, symbol in symbols.items():
-            last = (tickers.get(symbol) or {}).get("last")
-            if last:
-                out[coin] = float(last)
-        return out
+        return usd_prices(self._exchange, coins, self._call)
 
     def _call(self, fn: Any, *args: Any) -> Any:
         try:
