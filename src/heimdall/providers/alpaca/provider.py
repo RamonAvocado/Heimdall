@@ -10,6 +10,7 @@ import polars as pl
 
 from heimdall._contracts import FetchRequest, FetchResult
 from heimdall._time import utcnow
+from heimdall.broker import Account, Order, OrderState
 from heimdall.errors import RequestError, UpstreamError
 from heimdall.providers._base import (
     Capabilities,
@@ -65,6 +66,9 @@ class AlpacaProvider(Provider):
             "https://data.alpaca.markets"
         ),
         timeout: Annotated[float, "HTTP timeout in seconds."] = 30.0,
+        paper: Annotated[
+            bool, "The keys are a paper account's: orders use no real money."
+        ] = True,
     ) -> None:
         self._headers = {
             "APCA-API-KEY-ID": api_key_id,
@@ -74,6 +78,12 @@ class AlpacaProvider(Provider):
         self._adjustment = adjustment
         self._base_url = base_url.rstrip("/")
         self._timeout = float(timeout)
+        self.paper = bool(paper)
+        self._trading_url = (
+            "https://paper-api.alpaca.markets"
+            if self.paper
+            else "https://api.alpaca.markets"
+        )
 
     def _fetch(self, request: FetchRequest) -> FetchResult:
         symbol = request.resource
@@ -142,6 +152,81 @@ class AlpacaProvider(Provider):
             )
         data: dict[str, Any] = response.json()
         return data
+
+    # ------------------------------------------------------------------ #
+    #  Broker: the trading API (`heimdall.broker`)
+    # ------------------------------------------------------------------ #
+
+    def account(self) -> Account:
+        data = self._trade("GET", "/v2/account")
+        return Account(
+            cash=float(data["cash"]),
+            equity=float(data["equity"]),
+            currency=data.get("currency", "USD"),
+            paper=self.paper,
+        )
+
+    def submit(self, order: Order) -> str:
+        # ponytail: whole shares only, since Alpaca refuses fractions at the open (opg).
+        qty = int(abs(order.qty))
+        if qty == 0:
+            raise RequestError(f"order for {order.symbol!r} rounds to 0 shares")
+        body: dict[str, Any] = {
+            "symbol": order.symbol,
+            "qty": str(qty),
+            "side": "buy" if order.qty > 0 else "sell",
+            "type": order.type,
+            "time_in_force": order.time_in_force,
+        }
+        if order.type == "stop":
+            body["stop_price"] = str(order.stop_price)
+        data = self._trade("POST", "/v2/orders", json=body)
+        return str(data["id"])
+
+    def cancel(self, order_id: str) -> None:
+        self._trade("DELETE", f"/v2/orders/{order_id}")
+
+    def orders(self, ids: list[str]) -> list[OrderState]:
+        return [_order_state(self._trade("GET", f"/v2/orders/{i}")) for i in ids]
+
+    def _trade(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            with httpx.Client(headers=self._headers, timeout=self._timeout) as client:
+                response = client.request(
+                    method, f"{self._trading_url}{path}", **kwargs
+                )
+        except httpx.HTTPError as exc:
+            raise UpstreamError(f"Alpaca {method} {path} failed: {exc}") from exc
+        if response.status_code in (400, 403, 404, 422):
+            raise RequestError(f"Alpaca refused {method} {path}: {response.text[:200]}")
+        if response.is_error:
+            raise UpstreamError(
+                f"Alpaca returned {response.status_code} for {method} {path}: "
+                f"{response.text[:200]}"
+            )
+        return response.json() if response.content else None
+
+
+#: Alpaca's order statuses, folded into the four `OrderState` knows.
+_ENDED = {
+    "filled": "filled",
+    "canceled": "cancelled",
+    "expired": "cancelled",
+    "replaced": "cancelled",
+    "done_for_day": "cancelled",
+    "rejected": "rejected",
+}
+
+
+def _order_state(data: dict[str, Any]) -> OrderState:
+    sign = 1 if data.get("side") == "buy" else -1
+    price = data.get("filled_avg_price")
+    return OrderState(
+        id=str(data["id"]),
+        status=_ENDED.get(data.get("status", ""), "open"),  # type: ignore[arg-type]
+        filled_qty=sign * float(data.get("filled_qty") or 0),
+        filled_price=float(price) if price is not None else None,
+    )
 
 
 def _rfc3339(value: datetime) -> str:
