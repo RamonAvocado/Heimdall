@@ -50,6 +50,7 @@ sp500 = heimdall.fetch("sp500", "constituents")
 print(sp500.frame.select("symbol", "security", "gics_sector").head())
 # + former members (listed=False, date_removed, removal_reason); env: HEIMDALL_SP500_PULL_UNLISTED=true
 from heimdall.providers.sp500 import SP500Provider
+
 everyone = SP500Provider(pull_unlisted=True).fetch()
 
 # other indexes, same shape (symbol, name, ...): nasdaq100, dow30, ftse100,

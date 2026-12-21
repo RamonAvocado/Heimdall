@@ -57,7 +57,7 @@ class _IndexProvider(Provider):
 
     def fetch(
         self,
-        resource: str | Sequence[str] = _RESOURCE,
+        resource: FetchRequest | str | Sequence[str] = _RESOURCE,
         interval: str | None = None,
         start: datetime | None = None,
         end: datetime | None = None,

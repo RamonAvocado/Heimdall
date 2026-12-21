@@ -75,7 +75,10 @@ with `fetch(..., kind=...)`. The base class rejects a kind that isn't listed,
 so `_fetch` only needs to dispatch on it:
 
 ```python
-capabilities = Capabilities(data_kinds=(FORM4_TRANSACTIONS.name, FUNDAMENTAL_FACTS.name))
+capabilities = Capabilities(
+    data_kinds=(FORM4_TRANSACTIONS.name, FUNDAMENTAL_FACTS.name)
+)
+
 
 def _fetch(self, request: FetchRequest) -> FetchResult:
     match request.kind:
