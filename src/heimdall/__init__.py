@@ -77,6 +77,7 @@ _BUNDLED = (
     "mimird",
     "alpaca",
     "listings",
+    "ccxt",
 )
 
 
